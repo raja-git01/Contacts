@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -23,7 +24,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.practice_recycularview.databinding.ActivityMainBinding
 import com.google.android.material.divider.MaterialDividerItemDecoration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
@@ -36,7 +39,9 @@ class MainActivity : AppCompatActivity() {
     lateinit var binding: ActivityMainBinding
     private lateinit var adapter: ContactAdapter
     private val viewModel: ContactsViewModel by viewModels()
-    var isGrid = false
+    private lateinit var searchStore: SearchStore
+
+    private var countdownJob: Job? = null
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,6 +50,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setSupportActionBar(binding.toolbar)
         setContentView(binding.root)
+        searchStore = SearchStore(applicationContext)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
@@ -54,7 +60,6 @@ class MainActivity : AppCompatActivity() {
             onClick = { contact ->
                 lifecycleScope.launch {
                     try {
-                        delay(3000.milliseconds)
                         val posts = ApiClient.api.getPosts(contact.id)
                         println(posts)
                         val intent = Intent(this@MainActivity, SecondActivity::class.java)
@@ -66,6 +71,8 @@ class MainActivity : AppCompatActivity() {
                         showError("Server answered ${e.code()}")
                     } catch (e: IOException) {
                         showError("No connection. Check your internet.")
+                    } finally {
+                        Log.d("final", "completed... ")
                     }
                 }
             },
@@ -74,8 +81,7 @@ class MainActivity : AppCompatActivity() {
                 val update = adapter.currentList.toMutableList()
                 update.remove(contact)
                 adapter.submitList(update)
-            },
-            isGrid = isGrid
+            }
         )
         binding.retryButton.setOnClickListener { viewModel.loadContacts() }
         lifecycleScope.launch {
@@ -83,9 +89,9 @@ class MainActivity : AppCompatActivity() {
                 viewModel.uiState.collect { state -> render(state) }
             }
         }
-//        binding.contactList.layoutManager = LinearLayoutManager(this)
-//        binding.contactList.adapter = adapter
-//
+        binding.contactList.layoutManager = LinearLayoutManager(this)
+        binding.contactList.adapter = adapter
+
 //        binding.addContact.setOnClickListener {
 //            val update = layoutInflater.inflate(R.layout.new_contact, null)
 //            val name = update.findViewById<EditText>(R.id.Name)
@@ -109,46 +115,89 @@ class MainActivity : AppCompatActivity() {
 //                .setNegativeButton("No", null)
 //                .show()
 //        }
-//
-//        binding.favourites.setOnCheckedChangeListener { _, isChecked ->
-//            val newList = if (isChecked) {
-//                adapter.currentList.filter { favourite ->
-//                    favourite.isFavorite
-//                }
-//            } else {
-//                adapter.currentList
-//            }
-//            adapter.submitList(newList)
-//        }
-//
-//
-//
-//        binding.swipeRefreshLayout.setOnRefreshListener {
-//            binding.swipeRefreshLayout.isRefreshing = false
-//        }
-//
-//        binding.freezeButton.setOnClickListener {
-//            binding.status.text = "Working…"
-//            Thread.sleep(3000)
-//            binding.status.text = "Done"
-//        }
-//        binding.smoothButton.setOnClickListener {
-//            lifecycleScope.launch {
-//                Log.d("Thread", "${Thread.currentThread()} ")
-//                val startTime = System.currentTimeMillis()
-//                val name = loadName()
-//                val phone = loadPhone()
-//                val endTime = System.currentTimeMillis()
-//                val totalTime = endTime - startTime
-//                binding.status.text = "Time: $totalTime"
-//                withContext(Dispatchers.IO) {
-//                    Thread.sleep(3000)
-//                }
-//                binding.status.text = "${name}, ${phone}"
-//                delay(3000.milliseconds)
-//                binding.status.text = "Done"
-//            }
-//        }
+
+        binding.favourites.setOnCheckedChangeListener { _, isChecked ->
+            val state = viewModel.uiState.value
+            if (state is ContactsUiState.Success) {
+                val newList = if (isChecked) {
+                    state.contacts.filter {
+                        it.isFavorite
+                    }
+                } else {
+                    state.contacts
+                }
+                adapter.submitList(newList)
+            }
+        }
+
+
+
+        binding.swipeRefreshLayout.setOnRefreshListener {
+            binding.swipeRefreshLayout.isRefreshing = false
+        }
+
+        binding.searchInput.doAfterTextChanged { text ->
+            viewModel.search(text.toString())
+//            lifecycleScope.launch { searchStore.save(text.toString()) }
+        }
+
+        binding.freezeButton.setOnClickListener {
+            binding.status.text = "Working…"
+            Thread.sleep(3000)
+            binding.status.text = "Done"
+        }
+        binding.smoothButton.setOnClickListener {
+           countdownJob = lifecycleScope.launch {
+                Log.d("Thread", "${Thread.currentThread()} ")
+                val startTime = System.currentTimeMillis()
+//               for(i in 5 downTo 1){
+//                   binding.status.text = i.toString()
+//                   delay(1000.milliseconds)
+//               }
+                val name = loadName()
+                val phone = loadPhone()
+                val endTime = System.currentTimeMillis()
+                val totalTime = endTime - startTime
+                binding.status.text = "Time: $totalTime"
+                delay(3000.milliseconds)
+                binding.status.text = "${name}, ${phone}"
+            }
+            binding.stop.setOnClickListener {
+                countdownJob?.cancel()
+            }
+        }
+
+        lifecycleScope.launch {
+            val saved = searchStore.lastSearch.first()
+            binding.searchInput.setText(saved)
+        }
+
+        lifecycleScope.launch {
+            val currentCount = searchStore.openCount.first()
+            val newCount = currentCount+1
+            searchStore.countSave(newCount)
+            Toast.makeText(
+                this@MainActivity,
+                "App opened $newCount times",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        viewModel.loadFavouriteCount()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.favoriteCount.collect { count ->
+                    binding.favouritesCount.text = "Starred Contacts: $count"
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        lifecycleScope.launch {
+            searchStore.save(binding.searchInput.text.toString())
+        }
     }
 
     private fun render(state: ContactsUiState) {
@@ -158,7 +207,10 @@ class MainActivity : AppCompatActivity() {
         binding.retryButton.isVisible = state is ContactsUiState.Error
         when (state) {
             is ContactsUiState.Loading -> Unit
-            is ContactsUiState.Success -> adapter.submitList(state.contacts)
+            is ContactsUiState.Success -> {
+                adapter.submitList(state.contacts)
+                binding.contactsCount.text = "Total contacts = ${state.contacts.size}"
+            }
             is ContactsUiState.Error -> binding.errorText.text = state.message
         }
     }
@@ -174,68 +226,49 @@ class MainActivity : AppCompatActivity() {
         return "98400 10001"
     }
 
-    suspend fun sortByName(contacts: List<Contact>): List<Contact> =
-        withContext(Dispatchers.Default) {
-            Log.d("sort", "sortByName: sort started")
-            contacts.sortedBy { it.name }.also {
-                Log.d("sort", "sortByName: sorted")
-            }
-        }
-
     private fun showError(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-//    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-//        val inflater: MenuInflater = menuInflater
-//        inflater.inflate(R.menu.sort_contact, menu)
-//        Log.d("sort", "sorted")
-//        return true
-//    }
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        val inflater: MenuInflater = menuInflater
+        inflater.inflate(R.menu.sort_contact, menu)
+        Log.d("sort", "sorted")
+        return true
+    }
 
-//    var flag = true
-//    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-//        // Handle item selection.
-//        return when (item.itemId) {
-//            R.id.menu -> {
-//                if (flag) {
-//                    lifecycleScope.launch {
-//                        Log.d("sort", "function call: ")
-//                        val sortedList = sortByName(contacts)
-//                        adapter.submitList(sortedList)
-//                    }
-//                    flag = false
-//                } else {
-//                    adapter.submitList(contacts)
-//                    flag = true
-//                }
-//                true
-//            }
-//
-//            R.id.grid -> {
-//                if (adapter.isGrid) {
-//                    binding.contactList.layoutManager = LinearLayoutManager(this)
-//                    binding.contactList.addItemDecoration(
-//                        MaterialDividerItemDecoration(
-//                            this,
-//                            LinearLayoutManager.VERTICAL
-//                        )
-//                    )
-//                    item.title = "Grid"
-//                    adapter.isGrid = false
-//                } else {
-//                    binding.contactList.layoutManager = GridLayoutManager(this, 2)
-//                    item.title = "List"
-//                    adapter.isGrid = true
-//                }
-//                adapter.notifyDataSetChanged()
-//                true
-//            }
-//
-//            else -> super.onOptionsItemSelected(item)
-//        }
-//
-//    }
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        // Handle item selection.
+        return when (item.itemId) {
+            R.id.sort -> {
+                viewModel.sortByName()
+                true
+            }
+
+            R.id.grid -> {
+                if (adapter.isGrid) {
+                    binding.contactList.layoutManager = LinearLayoutManager(this)
+                    binding.contactList.addItemDecoration(
+                        MaterialDividerItemDecoration(
+                            this,
+                            LinearLayoutManager.VERTICAL
+                        )
+                    )
+                    item.title = "Grid"
+                    adapter.isGrid = false
+                } else {
+                    binding.contactList.layoutManager = GridLayoutManager(this, 2)
+                    item.title = "List"
+                    adapter.isGrid = true
+                }
+                adapter.notifyDataSetChanged()
+                true
+            }
+
+            else -> super.onOptionsItemSelected(item)
+        }
+
+    }
 
 
 }

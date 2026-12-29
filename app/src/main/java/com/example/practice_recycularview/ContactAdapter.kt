@@ -62,8 +62,9 @@ class ContactAdapter(
                 )
                 holder.binding.root.setOnClickListener { onClick(contact) }
                 holder.binding.phone.isVisible = contact.phone.isNotEmpty()
-                holder.binding.avatar.setBackgroundResource(if(contact.isFavorite) R.drawable.bg_avatar_fav
-                else R.drawable.bg_avatar)
+                holder.binding.avatar.setBackgroundResource(
+                    if(contact.isFavorite) R.drawable.bg_avatar_fav
+                    else R.drawable.bg_avatar)
                 holder.binding.star.setOnClickListener { onStarClick(contact) }
                 holder.binding.root.setOnLongClickListener{
                     AlertDialog.Builder(holder.itemView.context)
